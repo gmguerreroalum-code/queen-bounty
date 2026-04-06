@@ -1,0 +1,1239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>King's Bounty: Offline Micro</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: #111;
+            color: #eee;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            overflow: hidden;
+            user-select: none;
+            touch-action: none; /* Prevents default browser zooming/scrolling on touch */
+        }
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 20px rgba(0,0,0,0.8);
+            border: 4px solid #443;
+            border-radius: 8px;
+            background: #000;
+            width: 95vw;
+            max-width: 800px;
+            aspect-ratio: 4 / 3;
+            overflow: hidden;
+        }
+        canvas {
+            display: block;
+            cursor: pointer;
+            width: 100%;
+            height: 100%;
+        }
+        /* UI Overlays */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.85);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 10;
+        }
+        .panel {
+            background: #2c251d;
+            border: 4px solid #8b7355;
+            padding: 20px;
+            border-radius: 8px;
+            width: 85%;
+            max-width: 500px;
+            max-height: 90vh;
+            overflow-y: auto;
+            text-align: center;
+        }
+        h1, h2 { margin-top: 0; color: #e8d0a9; text-shadow: 1px 1px 2px #000; }
+        .btn {
+            background: #4a3c2c;
+            color: #e8d0a9;
+            border: 2px solid #8b7355;
+            padding: 10px 20px;
+            margin: 10px;
+            cursor: pointer;
+            font-size: 16px;
+            font-weight: bold;
+            border-radius: 4px;
+            transition: background 0.2s;
+        }
+        .btn:hover { background: #6a563f; }
+        .btn:disabled { background: #222; color: #555; border-color: #444; cursor: not-allowed; }
+        
+        /* Stats Bar */
+        #top-bar {
+            position: absolute;
+            top: 0; left: 0; width: 100%;
+            background: rgba(30, 20, 10, 0.9);
+            border-bottom: 2px solid #8b7355;
+            padding: 8px 15px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: space-between;
+            font-weight: bold;
+            pointer-events: none;
+            font-size: max(14px, 2vw);
+            color: #ffd700;
+        }
+        
+        /* Message Log */
+        #log {
+            position: absolute;
+            bottom: 0; left: 0; width: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            border-top: 2px solid #444;
+            height: 80px;
+            padding: 5px 10px;
+            box-sizing: border-box;
+            overflow-y: hidden;
+            font-family: monospace;
+            font-size: max(12px, 1.5vw);
+            color: #ccc;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: flex-end;
+        }
+        .log-entry { margin: 2px 0; animation: fadein 0.3s; }
+        @keyframes fadein { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: translateX(0); } }
+
+        /* Unit Recruitment Table */
+        .recruit-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 8px;
+            border-bottom: 1px solid #444;
+        }
+        .recruit-info { display: flex; align-items: center; gap: 10px; text-align: left; }
+        .unit-icon { font-size: 24px; }
+
+        /* Combat Buttons Overlay */
+        .combat-controls {
+            position: absolute;
+            bottom: 85px; /* Sits right above the message log */
+            left: 0;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            padding: 0 10px;
+            box-sizing: border-box;
+            z-index: 5;
+            pointer-events: none; /* Allows canvas clicks in empty areas */
+        }
+        .combat-controls .btn {
+            pointer-events: auto; /* Re-enables clicks for the buttons */
+            margin: 0;
+            font-size: max(12px, 1.5vw);
+        }
+
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <!-- The canvas internal resolution remains 800x600 for rendering logic -->
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        
+        <div id="top-bar">
+            <span id="ui-gold">💰 Gold: 0</span>
+            <span id="ui-army">Army: 0 units</span>
+            <span id="ui-status">Phase: Title</span>
+        </div>
+
+        <div id="log"></div>
+
+        <!-- Overworld UI -->
+        <div id="overworld-ui" class="combat-controls" style="display: none; justify-content: flex-start;">
+            <button id="btn-overworld-surrender" class="btn">Surrender</button>
+        </div>
+
+        <!-- Combat UI -->
+        <div id="combat-ui" class="combat-controls" style="display: none;">
+            <button id="btn-surrender" class="btn">Surrender</button>
+            <button id="btn-pass" class="btn">Pass Turn</button>
+        </div>
+
+        <!-- Difficulty Selection Overlay -->
+        <div id="difficulty-ui" class="overlay" style="display: flex;">
+            <div class="panel">
+                <h1>King's Bounty Micro</h1>
+                <p>Select Difficulty Level:</p>
+                <button class="btn diff-btn" data-diff="easy">Easy (No Dark Castle)</button><br>
+                <button class="btn diff-btn" data-diff="medium">Medium (Standard Boss)</button><br>
+                <button class="btn diff-btn" data-diff="hard">Hard (Double Boss Army)</button>
+            </div>
+        </div>
+
+        <!-- Castle Recruitment Overlay -->
+        <div id="recruit-ui" class="overlay">
+            <div class="panel">
+                <h2>🏰 King's Castle</h2>
+                <p>Recruit troops for your army.</p>
+                <div id="recruit-list"></div>
+                <button class="btn" id="btn-close-recruit">Leave Castle</button>
+            </div>
+        </div>
+
+        <!-- Game Over / Victory Overlay -->
+        <div id="end-ui" class="overlay">
+            <div class="panel">
+                <h1 id="end-title">Game Over</h1>
+                <p id="end-desc">Your army was defeated.</p>
+                <button class="btn" id="btn-play-again">Play Again</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- CONSTANTS & CONFIG ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const TILE_SIZE = 40;
+        const MAP_COLS = 20;
+        const MAP_ROWS = 15;
+        const COMBAT_COLS = 12;
+        const COMBAT_ROWS = 8;
+        
+        // Fonts for emojis and text
+        const EMOJI_FONT = '30px "Segoe UI Emoji", Arial';
+        const TEXT_FONT = '14px "Segoe UI", Arial';
+
+        // Terrain Types
+        const TERRAIN = {
+            GRASS: { color: '#2e5c22', pass: true, icon: '' },
+            TREE: { color: '#2e5c22', pass: false, icon: '🌲' },
+            MOUNTAIN: { color: '#555', pass: false, icon: '⛰️' },
+            WATER: { color: '#2a638b', pass: false, icon: '🌊' }
+        };
+
+        // Unit Database
+        const UNIT_TYPES = {
+            'Peasant': { name: 'Peasant', icon: '🧑‍🌾', hp: 5, atk: 2, def: 1, spd: 4, cost: 10, isRanged: false },
+            'Archer':  { name: 'Archer', icon: '🏹', hp: 10, atk: 4, def: 2, spd: 5, cost: 30, isRanged: true },
+            'Knight':  { name: 'Knight', icon: '⚔️', hp: 35, atk: 8, def: 8, spd: 6, cost: 100, isRanged: false },
+            'Goblin':  { name: 'Goblin', icon: '👺', hp: 6, atk: 3, def: 1, spd: 5, cost: 0, isRanged: false },
+            'Skeleton':{ name: 'Skeleton', icon: '💀', hp: 8, atk: 4, def: 2, spd: 4, cost: 0, isRanged: false },
+            'Demon':   { name: 'Demon', icon: '👿', hp: 40, atk: 12, def: 6, spd: 7, cost: 0, isRanged: false }
+        };
+
+        // Game State Enums
+        const STATE_MAP = 0;
+        const STATE_COMBAT = 1;
+        const STATE_MENU = 2;
+        const STATE_DIFFICULTY = 3;
+
+        // --- GLOBAL VARIABLES ---
+        let gameState = STATE_DIFFICULTY;
+        let currentDifficulty = 'easy';
+        let map = [];
+        let interactables = []; // Gold, Enemies, Castle on the map
+        let combatState = null;
+        let logs = [];
+        let keys = {};
+        let mouseX = 0, mouseY = 0;
+        let swipeStartX = 0, swipeStartY = 0; // Touch variables
+        let goldMineCaptured = false; // Gold mine state
+
+        // Hero Data
+        let hero = {
+            x: 2, y: 2,
+            gold: 300,
+            army: [
+                { type: 'Peasant', count: 20 },
+                { type: 'Archer', count: 5 }
+            ],
+            icon: '🏇'
+        };
+
+        // --- UTILITIES ---
+        function logMsg(msg) {
+            logs.push(msg);
+            if (logs.length > 3) logs.shift();
+            const logDiv = document.getElementById('log');
+            logDiv.innerHTML = logs.map(l => `<div class="log-entry">${l}</div>`).join('');
+        }
+
+        function updateTopBar() {
+            document.getElementById('ui-gold').innerText = `💰 Gold: ${hero.gold}`;
+            const totalUnits = hero.army.reduce((sum, stack) => sum + stack.count, 0);
+            document.getElementById('ui-army').innerText = `Army: ${hero.army.length} Stacks (${totalUnits})`;
+            
+            let phaseText = "Phase: Title";
+            if (gameState === STATE_MAP) phaseText = "Phase: Exploration";
+            else if (gameState === STATE_COMBAT) phaseText = "Phase: Tactical Combat";
+            
+            document.getElementById('ui-status').innerText = phaseText;
+        }
+
+        function updateOverworldUI() {
+            if (gameState === STATE_MAP) {
+                document.getElementById('overworld-ui').style.display = 'flex';
+            } else {
+                document.getElementById('overworld-ui').style.display = 'none';
+            }
+        }
+
+        function updateCombatUI() {
+            if (gameState === STATE_COMBAT && combatState) {
+                document.getElementById('combat-ui').style.display = 'flex';
+                let active = combatState.turnOrder[combatState.activeUnitIndex];
+                if (active && active.isPlayer) {
+                    document.getElementById('btn-pass').style.display = 'block';
+                    document.getElementById('btn-surrender').style.display = 'block';
+                } else {
+                    document.getElementById('btn-pass').style.display = 'none';
+                    document.getElementById('btn-surrender').style.display = 'none';
+                }
+            } else {
+                document.getElementById('combat-ui').style.display = 'none';
+            }
+        }
+
+        function rollDamage(attackerStack, defenderStack) {
+            const uAtt = UNIT_TYPES[attackerStack.type];
+            const uDef = UNIT_TYPES[defenderStack.type];
+            
+            // Base damage calculation
+            let totalDmg = attackerStack.count * uAtt.atk;
+            
+            // Attack vs Defense modifier (simplified King's Bounty formula)
+            let modifier = 1;
+            if (uAtt.atk > uDef.def) {
+                modifier = 1 + (uAtt.atk - uDef.def) * 0.05;
+            } else if (uDef.def > uAtt.atk) {
+                modifier = 1 / (1 + (uDef.def - uAtt.atk) * 0.05);
+            }
+            
+            let finalDamage = Math.floor(totalDmg * modifier) + 1; // Always at least 1 damage
+            
+            // Calculate kills
+            let kills = Math.floor(finalDamage / uDef.hp);
+            if (kills > defenderStack.count) kills = defenderStack.count;
+            
+            defenderStack.count -= kills;
+            return { damage: finalDamage, kills: kills };
+        }
+
+        function getCanvasPos(evt) {
+            // Corrects coordinates on mobile/scaled displays to match internal resolution
+            const rect = canvas.getBoundingClientRect();
+            const scaleX = canvas.width / rect.width;
+            const scaleY = canvas.height / rect.height;
+            let clientX = evt.clientX;
+            let clientY = evt.clientY;
+            
+            if (evt.touches && evt.touches.length > 0) {
+                clientX = evt.touches[0].clientX;
+                clientY = evt.touches[0].clientY;
+            } else if (evt.changedTouches && evt.changedTouches.length > 0) {
+                clientX = evt.changedTouches[0].clientX;
+                clientY = evt.changedTouches[0].clientY;
+            }
+
+            return {
+                x: (clientX - rect.left) * scaleX,
+                y: (clientY - rect.top) * scaleY
+            };
+        }
+
+        function generateRandomArmy() {
+            let tier = Math.random();
+            if (tier < 0.5) {
+                return [{type: 'Goblin', count: 15 + Math.floor(Math.random()*15)}];
+            } else if (tier < 0.8) {
+                return [
+                    {type: 'Skeleton', count: 10 + Math.floor(Math.random()*10)},
+                    {type: 'Goblin', count: 10}
+                ];
+            } else {
+                return [
+                    {type: 'Demon', count: 2 + Math.floor(Math.random()*3)},
+                    {type: 'Skeleton', count: 15}
+                ];
+            }
+        }
+
+        // --- MAP GENERATION ---
+        function generateMap() {
+            map = [];
+            interactables = [];
+            
+            // Base Terrain
+            for (let y = 0; y < MAP_ROWS; y++) {
+                let row = [];
+                for (let x = 0; x < MAP_COLS; x++) {
+                    // Borders are mountains
+                    if (x === 0 || y === 0 || x === MAP_COLS-1 || y === MAP_ROWS-1) {
+                        row.push(TERRAIN.MOUNTAIN);
+                    } else {
+                        // Random clumping for trees and water
+                        let rand = Math.random();
+                        if (rand < 0.15) row.push(TERRAIN.TREE);
+                        else if (rand < 0.18) row.push(TERRAIN.WATER);
+                        else if (rand < 0.22) row.push(TERRAIN.MOUNTAIN);
+                        else row.push(TERRAIN.GRASS);
+                    }
+                }
+                map.push(row);
+            }
+
+            // Clear start area
+            map[2][2] = TERRAIN.GRASS; map[2][3] = TERRAIN.GRASS; map[3][2] = TERRAIN.GRASS;
+
+            // Place Castle
+            interactables.push({ type: 'castle', x: 2, y: 3, icon: '🏰' });
+
+            // Place Gold
+            for(let i=0; i<10; i++) {
+                placeRandomInteractable('gold', '💰', { amount: Math.floor(Math.random()*100)+50 });
+            }
+
+            // Place Enemies
+            for(let i=0; i<8; i++) {
+                let enemyArmy = generateRandomArmy();
+                placeRandomInteractable('enemy', '👹', { army: enemyArmy });
+            }
+
+            // Place a Cave (endless combat zone)
+            placeRandomInteractable('cave', '🕳️', { army: [] });
+
+            // Place a Guarded Gold Mine
+            let mineArmy = [
+                {type: 'Goblin', count: 30},
+                {type: 'Skeleton', count: 20},
+                {type: 'Demon', count: 2}
+            ];
+            placeRandomInteractable('gold_mine', '⚒️', { army: mineArmy });
+
+            // Place Final Boss Castle conditionally based on difficulty
+            if (currentDifficulty !== 'easy') {
+                let bossX = MAP_COLS - 3;
+                let bossY = MAP_ROWS - 3;
+                
+                // Ensure terrain is passable around the boss castle
+                map[bossY][bossX] = TERRAIN.GRASS;
+                map[bossY+1][bossX] = TERRAIN.GRASS;
+                map[bossY][bossX+1] = TERRAIN.GRASS;
+                map[bossY-1][bossX] = TERRAIN.GRASS;
+                map[bossY][bossX-1] = TERRAIN.GRASS;
+
+                let bossArmy;
+                if (currentDifficulty === 'medium') {
+                    // Medium Boss
+                    bossArmy = [
+                        {type: 'Demon', count: 4},
+                        {type: 'Skeleton', count: 15},
+                        {type: 'Goblin', count: 20},
+                        {type: 'Demon', count: 2}
+                    ];
+                } else {
+                    // Hard Boss (Double)
+                    bossArmy = [
+                        {type: 'Demon', count: 8},
+                        {type: 'Skeleton', count: 30},
+                        {type: 'Goblin', count: 40},
+                        {type: 'Demon', count: 8}
+                    ];
+                }
+
+                interactables.push({ type: 'boss_castle', x: bossX, y: bossY, icon: '🌋', army: bossArmy });
+            }
+        }
+
+        function placeRandomInteractable(type, icon, data) {
+            let placed = false;
+            let attempts = 0;
+            while(!placed && attempts < 100) {
+                let rx = Math.floor(Math.random() * (MAP_COLS-2)) + 1;
+                let ry = Math.floor(Math.random() * (MAP_ROWS-2)) + 1;
+                // Avoid starting area and blocked terrain
+                if (map[ry][rx].pass && (rx > 4 || ry > 4)) {
+                    // Check if unoccupied
+                    if (!interactables.find(i => i.x === rx && i.y === ry)) {
+                        interactables.push({ type, x: rx, y: ry, icon, ...data });
+                        placed = true;
+                    }
+                }
+                attempts++;
+            }
+        }
+
+        // --- MAP LOGIC ---
+        function moveHero(dx, dy) {
+            let nx = hero.x + dx;
+            let ny = hero.y + dy;
+            
+            if (nx >= 0 && nx < MAP_COLS && ny >= 0 && ny < MAP_ROWS) {
+                if (map[ny][nx].pass) {
+                    let oldX = hero.x;
+                    let oldY = hero.y;
+                    hero.x = nx;
+                    hero.y = ny;
+                    checkInteractions(oldX, oldY);
+                }
+            }
+        }
+
+        function checkInteractions(oldX, oldY) {
+            for (let i = 0; i < interactables.length; i++) {
+                let obj = interactables[i];
+                if (obj.x === hero.x && obj.y === hero.y) {
+                    
+                    if (obj.type === 'gold') {
+                        hero.gold += obj.amount;
+                        logMsg(`Found ${obj.amount} gold!`);
+                        interactables.splice(i, 1);
+                        updateTopBar();
+                        break;
+                    } 
+                    else if (obj.type === 'castle') {
+                        openRecruit();
+                        break;
+                    }
+                    else if (obj.type === 'enemy') {
+                        startCombat(obj, i);
+                        break;
+                    }
+                    else if (obj.type === 'cave') {
+                        // Generate a fresh random army every time you enter the cave
+                        obj.army = generateRandomArmy();
+                        startCombat(obj, i);
+                        break;
+                    }
+                    else if (obj.type === 'gold_mine') {
+                        startCombat(obj, i);
+                        break;
+                    }
+                    else if (obj.type === 'captured_mine') {
+                        logMsg("The Gold Mine is secured and working.");
+                        break;
+                    }
+                    else if (obj.type === 'boss_castle') {
+                        let enemiesLeft = interactables.some(item => item.type === 'enemy');
+                        if (enemiesLeft) {
+                            logMsg("The Dark Castle is sealed! Defeat all roaming enemies first.");
+                            hero.x = oldX;
+                            hero.y = oldY;
+                        } else {
+                            startCombat(obj, i);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        // --- RECRUITMENT SYSTEM ---
+        function openRecruit() {
+            gameState = STATE_MENU;
+            updateOverworldUI();
+            document.getElementById('recruit-ui').style.display = 'flex';
+            renderRecruitMenu();
+        }
+
+        function closeRecruit() {
+            document.getElementById('recruit-ui').style.display = 'none';
+            gameState = STATE_MAP;
+            // Nudge hero off castle slightly so they don't immediately re-trigger
+            hero.y += 1; 
+            if(!map[hero.y][hero.x].pass) hero.y -= 2; // rudimentary bounce
+            updateTopBar();
+            updateOverworldUI();
+        }
+
+        function renderRecruitMenu() {
+            const list = document.getElementById('recruit-list');
+            list.innerHTML = '';
+            
+            ['Peasant', 'Archer', 'Knight'].forEach(type => {
+                const u = UNIT_TYPES[type];
+                const row = document.createElement('div');
+                row.className = 'recruit-row';
+                
+                row.innerHTML = `
+                    <div class="recruit-info">
+                        <span class="unit-icon">${u.icon}</span>
+                        <div>
+                            <strong>${u.name}</strong><br>
+                            <small>HP:${u.hp} ATK:${u.atk} DEF:${u.def}</small>
+                        </div>
+                    </div>
+                    <div>
+                        <span>Cost: ${u.cost}💰</span>
+                        <button class="btn buy-btn" style="padding: 5px 10px;" data-type="${type}" data-cost="${u.cost}">Buy</button>
+                    </div>
+                `;
+                list.appendChild(row);
+            });
+
+            // Safely attach event listeners instead of using inline onclick attributes
+            document.querySelectorAll('.buy-btn').forEach(btn => {
+                btn.addEventListener('click', (e) => {
+                    const type = e.target.getAttribute('data-type');
+                    const cost = parseInt(e.target.getAttribute('data-cost'), 10);
+                    buyUnit(type, cost);
+                });
+            });
+
+            updateTopBar();
+        }
+
+        function buyUnit(type, cost) {
+            if (hero.gold >= cost) {
+                // Check if we already have this stack and have space
+                let existing = hero.army.find(u => u.type === type);
+                if (existing) {
+                    existing.count++;
+                    hero.gold -= cost;
+                    logMsg(`Recruited 1 ${type}.`);
+                } else if (hero.army.length < 5) {
+                    hero.army.push({ type: type, count: 1 });
+                    hero.gold -= cost;
+                    logMsg(`Recruited 1 ${type}.`);
+                } else {
+                    logMsg(`Army is full! (Max 5 stacks)`);
+                }
+                renderRecruitMenu();
+            } else {
+                logMsg(`Not enough gold!`);
+            }
+        }
+
+        // --- COMBAT SYSTEM ---
+        function startCombat(enemyData, mapIndex) {
+            gameState = STATE_COMBAT;
+            
+            if (enemyData.type === 'boss_castle') logMsg(`Engaged the Dark Boss!`);
+            else if (enemyData.type === 'cave') logMsg(`Engaged cave monsters!`);
+            else if (enemyData.type === 'gold_mine') logMsg(`Engaged the mine guards!`);
+            else logMsg(`Engaged enemy army!`);
+            
+            combatState = {
+                mapEnemyIndex: mapIndex,
+                grid: Array(COMBAT_ROWS).fill(null).map(() => Array(COMBAT_COLS).fill(null)),
+                units: [],
+                turnOrder: [],
+                activeUnitIndex: 0,
+                selectedAction: 'move' // 'move' or 'attack'
+            };
+
+            // Setup Player Units (Left side)
+            hero.army.forEach((stack, idx) => {
+                if (stack.count > 0) {
+                    let u = {
+                        ...stack,
+                        isPlayer: true,
+                        x: 0,
+                        y: Math.floor((COMBAT_ROWS / hero.army.length) * idx),
+                        hasActed: false
+                    };
+                    combatState.units.push(u);
+                    combatState.grid[u.y][u.x] = u;
+                }
+            });
+
+            // Setup Enemy Units (Right side)
+            enemyData.army.forEach((stack, idx) => {
+                if (stack.count > 0) {
+                    let u = {
+                        ...stack,
+                        isPlayer: false,
+                        x: COMBAT_COLS - 1,
+                        y: Math.floor((COMBAT_ROWS / enemyData.army.length) * idx),
+                        hasActed: false
+                    };
+                    combatState.units.push(u);
+                    combatState.grid[u.y][u.x] = u;
+                }
+            });
+
+            updateTopBar();
+            updateOverworldUI();
+            startCombatRound();
+        }
+
+        function startCombatRound() {
+            // Sort by Speed descending
+            combatState.units.forEach(u => u.hasActed = false);
+            combatState.turnOrder = [...combatState.units].sort((a, b) => UNIT_TYPES[b.type].spd - UNIT_TYPES[a.type].spd);
+            combatState.activeUnitIndex = 0;
+            processCombatAI();
+        }
+
+        function nextCombatTurn() {
+            // Remove dead units
+            combatState.units = combatState.units.filter(u => u.count > 0);
+            combatState.turnOrder = combatState.turnOrder.filter(u => u.count > 0);
+
+            // Check Win/Loss
+            let playerAlive = combatState.units.some(u => u.isPlayer);
+            let enemyAlive = combatState.units.some(u => !u.isPlayer);
+
+            if (!playerAlive) {
+                endGame(false, "Your army was wiped out in battle.");
+                return;
+            }
+            if (!enemyAlive) {
+                winCombat();
+                return;
+            }
+
+            // Find next unit
+            combatState.activeUnitIndex++;
+            if (combatState.activeUnitIndex >= combatState.turnOrder.length) {
+                startCombatRound(); // New Round
+            } else {
+                processCombatAI();
+            }
+        }
+
+        function processCombatAI() {
+            let active = combatState.turnOrder[combatState.activeUnitIndex];
+            updateCombatUI();
+            
+            // Skip dead units
+            if (active.count <= 0) {
+                nextCombatTurn();
+                return;
+            }
+
+            if (!active.isPlayer) {
+                // Simple AI: Find closest player unit, move towards it, attack if in range
+                setTimeout(() => {
+                    if (!combatState) return; // Prevent rogue timeouts if combat just ended
+
+                    let target = findClosestEnemyTo(active);
+                    if (target) {
+                        let uStats = UNIT_TYPES[active.type];
+                        let dist = Math.max(Math.abs(active.x - target.x), Math.abs(active.y - target.y));
+                        
+                        // Melee attack logic
+                        if (dist <= 1 || (uStats.isRanged)) {
+                            performAttack(active, target);
+                            return; // Fixed bug: Prevent double nextCombatTurn() call
+                        } else {
+                            // Move towards target
+                            let bestMove = calculateBestMove(active, target);
+                            if (bestMove) {
+                                moveUnitTo(active, bestMove.x, bestMove.y);
+                                // Check if can attack after moving
+                                dist = Math.max(Math.abs(active.x - target.x), Math.abs(active.y - target.y));
+                                if (dist <= 1) {
+                                    performAttack(active, target);
+                                    return; // performAttack calls nextCombatTurn
+                                }
+                            }
+                        }
+                    }
+                    nextCombatTurn();
+                }, 400); // Small delay for AI visualization
+            }
+        }
+
+        function findClosestEnemyTo(unit) {
+            let enemies = combatState.units.filter(u => u.isPlayer !== unit.isPlayer && u.count > 0);
+            let closest = null;
+            let minDist = Infinity;
+            enemies.forEach(e => {
+                let d = Math.max(Math.abs(unit.x - e.x), Math.abs(unit.y - e.y)); // Chebyshev distance
+                if (d < minDist) { minDist = d; closest = e; }
+            });
+            return closest;
+        }
+
+        function calculateBestMove(unit, target) {
+            let uStats = UNIT_TYPES[unit.type];
+            let bestX = unit.x;
+            let bestY = unit.y;
+            let minDistToTarget = Math.max(Math.abs(unit.x - target.x), Math.abs(unit.y - target.y));
+
+            // Check all tiles within speed range
+            for (let y = 0; y < COMBAT_ROWS; y++) {
+                for (let x = 0; x < COMBAT_COLS; x++) {
+                    let distToTile = Math.max(Math.abs(unit.x - x), Math.abs(unit.y - y));
+                    if (distToTile <= uStats.spd && !combatState.grid[y][x]) {
+                        let distFromTileToTarget = Math.max(Math.abs(x - target.x), Math.abs(y - target.y));
+                        if (distFromTileToTarget < minDistToTarget) {
+                            minDistToTarget = distFromTileToTarget;
+                            bestX = x;
+                            bestY = y;
+                        }
+                    }
+                }
+            }
+            if (bestX !== unit.x || bestY !== unit.y) return {x: bestX, y: bestY};
+            return null;
+        }
+
+        function moveUnitTo(unit, x, y) {
+            combatState.grid[unit.y][unit.x] = null;
+            unit.x = x;
+            unit.y = y;
+            combatState.grid[y][x] = unit;
+        }
+
+        function performAttack(attacker, defender) {
+            let res = rollDamage(attacker, defender);
+            let attName = UNIT_TYPES[attacker.type].name;
+            let defName = UNIT_TYPES[defender.type].name;
+            logMsg(`${attName} deals ${res.damage} dmg to ${defName}. (${res.kills} killed)`);
+            
+            if (defender.count <= 0) {
+                combatState.grid[defender.y][defender.x] = null;
+                logMsg(`${defName} stack destroyed!`);
+            }
+            nextCombatTurn();
+        }
+
+        function handleCombatClick() {
+            let active = combatState.turnOrder[combatState.activeUnitIndex];
+            if (!active || !active.isPlayer) return;
+
+            // Calculate grid click
+            let cTile = TILE_SIZE * 1.5;
+            let gridWidth = COMBAT_COLS * cTile;
+            let gridHeight = COMBAT_ROWS * cTile;
+            let offsetX = (canvas.width - gridWidth) / 2;
+            let offsetY = (canvas.height - gridHeight) / 2 + 20;
+
+            let gridX = Math.floor((mouseX - offsetX) / cTile);
+            let gridY = Math.floor((mouseY - offsetY) / cTile);
+
+            if (gridX >= 0 && gridX < COMBAT_COLS && gridY >= 0 && gridY < COMBAT_ROWS) {
+                let targetUnit = combatState.grid[gridY][gridX];
+                let dist = Math.max(Math.abs(active.x - gridX), Math.abs(active.y - gridY));
+                let uStats = UNIT_TYPES[active.type];
+
+                if (targetUnit && !targetUnit.isPlayer) {
+                    // Attack
+                    if (dist <= 1 || uStats.isRanged) {
+                        performAttack(active, targetUnit);
+                    } else {
+                        logMsg("Enemy out of range.");
+                    }
+                } else if (!targetUnit) {
+                    // Move
+                    if (dist <= uStats.spd) {
+                        moveUnitTo(active, gridX, gridY);
+                        nextCombatTurn();
+                    } else {
+                        logMsg("Too far to move.");
+                    }
+                }
+            }
+        }
+
+        function winCombat() {
+            let defeatedEnemy = interactables[combatState.mapEnemyIndex];
+            let justCapturedMine = false;
+            
+            if (defeatedEnemy.type === 'boss_castle') {
+                logMsg("Victory! The Dark Castle falls!");
+                hero.army = combatState.units.filter(u => u.isPlayer).map(u => ({type: u.type, count: u.count}));
+                interactables.splice(combatState.mapEnemyIndex, 1);
+                combatState = null;
+                updateTopBar();
+                updateOverworldUI();
+                endGame(true);
+                return;
+            }
+
+            logMsg("Victory! Gained 50 gold.");
+            hero.gold += 50;
+            
+            // Handle Gold Mine capture
+            if (defeatedEnemy.type === 'gold_mine') {
+                logMsg("You captured the Gold Mine!");
+                goldMineCaptured = true;
+                defeatedEnemy.type = 'captured_mine';
+                defeatedEnemy.icon = '🏭'; // Change icon to factory/secured mine
+                justCapturedMine = true;
+            } 
+            // Only remove standard enemies from the map, keep the cave/mine acting as persistent interactables
+            else if (defeatedEnemy.type !== 'cave') {
+                interactables.splice(combatState.mapEnemyIndex, 1);
+            } else {
+                logMsg("The cave remains open...");
+            }
+
+            // Passive Income Check
+            if (goldMineCaptured && !justCapturedMine) {
+                logMsg("Your Gold Mine produced 100 gold!");
+                hero.gold += 100;
+            }
+            
+            // Spawn new gold
+            placeRandomInteractable('gold', '💰', { amount: Math.floor(Math.random()*100)+50 });
+            logMsg("New gold has appeared on the map!");
+            
+            // Sync surviving troops back to hero
+            hero.army = combatState.units.filter(u => u.isPlayer).map(u => ({type: u.type, count: u.count}));
+            
+            combatState = null;
+            gameState = STATE_MAP;
+            updateTopBar();
+            updateCombatUI();
+            updateOverworldUI();
+
+            // Check if boss should be unlocked or game is won
+            let enemiesLeft = interactables.some(i => i.type === 'enemy');
+            
+            // Only announce unlocks when fighting normal enemies
+            if (!enemiesLeft && defeatedEnemy.type === 'enemy') {
+                if (currentDifficulty === 'easy') {
+                    logMsg("All enemies defeated! You have secured the realm!");
+                    endGame(true);
+                } else {
+                    logMsg("The Dark Castle seal is broken! Defeat the Boss!");
+                }
+            }
+        }
+
+        function endGame(victory, message = null) {
+            gameState = STATE_MENU;
+            updateCombatUI();
+            updateOverworldUI();
+            document.getElementById('end-ui').style.display = 'flex';
+            document.getElementById('end-title').innerText = victory ? "Victory!" : "Defeat";
+            document.getElementById('end-title').style.color = victory ? "#4CAF50" : "#f44336";
+            
+            let defaultDesc = victory 
+                ? (currentDifficulty === 'easy' ? "You have conquered the land!" : "You have conquered the land and defeated the Boss!")
+                : "Your army was wiped out.";
+                
+            document.getElementById('end-desc').innerText = message || defaultDesc;
+        }
+
+
+        // --- RENDERING ---
+        function drawMap() {
+            if (map.length === 0) return; // Guard for pre-generation
+            
+            // Camera tracking hero
+            let camX = hero.x * TILE_SIZE - canvas.width / 2 + TILE_SIZE / 2;
+            let camY = hero.y * TILE_SIZE - canvas.height / 2 + TILE_SIZE / 2;
+            
+            // Clamp camera
+            camX = Math.max(0, Math.min(camX, MAP_COLS * TILE_SIZE - canvas.width));
+            camY = Math.max(0, Math.min(camY, MAP_ROWS * TILE_SIZE - canvas.height));
+
+            ctx.save();
+            ctx.translate(-camX, -camY);
+
+            // Draw Terrain
+            for (let y = 0; y < MAP_ROWS; y++) {
+                for (let x = 0; x < MAP_COLS; x++) {
+                    let t = map[y][x];
+                    ctx.fillStyle = t.color;
+                    ctx.fillRect(x * TILE_SIZE, y * TILE_SIZE, TILE_SIZE, TILE_SIZE);
+                    
+                    if (t.icon) {
+                        ctx.font = EMOJI_FONT;
+                        ctx.textAlign = 'center';
+                        ctx.textBaseline = 'middle';
+                        ctx.fillText(t.icon, x * TILE_SIZE + TILE_SIZE/2, y * TILE_SIZE + TILE_SIZE/2);
+                    }
+                }
+            }
+
+            // Draw Interactables
+            interactables.forEach(obj => {
+                ctx.font = EMOJI_FONT;
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                // Add a glow effect for the boss castle if it's unlocked
+                if (obj.type === 'boss_castle') {
+                    let sealed = interactables.some(i => i.type === 'enemy');
+                    if (!sealed) {
+                        ctx.shadowColor = "red";
+                        ctx.shadowBlur = 15;
+                    }
+                }
+
+                ctx.fillText(obj.icon, obj.x * TILE_SIZE + TILE_SIZE/2, obj.y * TILE_SIZE + TILE_SIZE/2);
+                ctx.shadowBlur = 0; // reset shadow
+            });
+
+            // Draw Hero
+            ctx.font = EMOJI_FONT;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(hero.icon, hero.x * TILE_SIZE + TILE_SIZE/2, hero.y * TILE_SIZE + TILE_SIZE/2);
+
+            ctx.restore();
+        }
+
+        function drawCombat() {
+            // Center the grid in the canvas
+            let gridWidth = COMBAT_COLS * TILE_SIZE * 1.5; // Slightly larger tiles for combat
+            let gridHeight = COMBAT_ROWS * TILE_SIZE * 1.5;
+            let offsetX = (canvas.width - gridWidth) / 2;
+            let offsetY = (canvas.height - gridHeight) / 2 + 20;
+            let cTile = TILE_SIZE * 1.5;
+
+            // Draw Background
+            ctx.fillStyle = '#2e5c22';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Get active unit
+            let active = combatState.turnOrder[combatState.activeUnitIndex];
+            let uStats = active ? UNIT_TYPES[active.type] : null;
+
+            // Draw Grid and Highlights
+            for (let y = 0; y < COMBAT_ROWS; y++) {
+                for (let x = 0; x < COMBAT_COLS; x++) {
+                    let screenX = offsetX + x * cTile;
+                    let screenY = offsetY + y * cTile;
+                    
+                    ctx.strokeStyle = '#1a3313';
+                    ctx.lineWidth = 1;
+                    ctx.strokeRect(screenX, screenY, cTile, cTile);
+
+                    // Highlights based on active unit (Player only)
+                    if (active && active.isPlayer && active.count > 0) {
+                        let dist = Math.max(Math.abs(active.x - x), Math.abs(active.y - y));
+                        
+                        // Mouse hover
+                        let hoverX = Math.floor((mouseX - offsetX) / cTile);
+                        let hoverY = Math.floor((mouseY - offsetY) / cTile);
+                        let isHover = (x === hoverX && y === hoverY);
+
+                        if (combatState.grid[y][x] && !combatState.grid[y][x].isPlayer) {
+                            // Enemy tile in range
+                            if (dist <= 1 || uStats.isRanged) {
+                                ctx.fillStyle = isHover ? 'rgba(255, 0, 0, 0.5)' : 'rgba(255, 0, 0, 0.2)';
+                                ctx.fillRect(screenX, screenY, cTile, cTile);
+                            }
+                        } else if (!combatState.grid[y][x] && dist <= uStats.spd) {
+                            // Empty tile in move range
+                            ctx.fillStyle = isHover ? 'rgba(255, 255, 255, 0.4)' : 'rgba(255, 255, 255, 0.1)';
+                            ctx.fillRect(screenX, screenY, cTile, cTile);
+                        }
+                    }
+                }
+            }
+
+            // Draw Units
+            combatState.units.forEach(u => {
+                if(u.count <= 0) return;
+                let screenX = offsetX + u.x * cTile;
+                let screenY = offsetY + u.y * cTile;
+                
+                // Active unit highlight
+                if (u === active) {
+                    ctx.fillStyle = 'rgba(255, 215, 0, 0.4)';
+                    ctx.fillRect(screenX, screenY, cTile, cTile);
+                }
+
+                ctx.font = '40px "Segoe UI Emoji", Arial';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                
+                // Base shadow/team indicator
+                ctx.fillStyle = u.isPlayer ? 'rgba(0, 100, 255, 0.5)' : 'rgba(255, 0, 0, 0.5)';
+                ctx.beginPath();
+                ctx.ellipse(screenX + cTile/2, screenY + cTile - 10, 15, 5, 0, 0, Math.PI*2);
+                ctx.fill();
+
+                ctx.fillText(UNIT_TYPES[u.type].icon, screenX + cTile/2, screenY + cTile/2 - 5);
+                
+                // Unit count badge
+                ctx.fillStyle = 'rgba(0,0,0,0.8)';
+                ctx.fillRect(screenX + cTile - 22, screenY + cTile - 22, 22, 22);
+                ctx.fillStyle = 'white';
+                ctx.font = '12px "Segoe UI", Arial';
+                ctx.fillText(u.count, screenX + cTile - 11, screenY + cTile - 11);
+            });
+            
+            // Draw Turn Order UI
+            ctx.fillStyle = 'rgba(0,0,0,0.6)';
+            ctx.fillRect(0, 40, canvas.width, 40);
+            ctx.fillStyle = 'white';
+            ctx.font = '16px "Segoe UI", Arial';
+            ctx.textAlign = 'left';
+            ctx.fillText("Turn Order: ", 10, 65);
+            
+            let xOffset = 100;
+            combatState.turnOrder.forEach((u, i) => {
+                if(u.count <= 0) return;
+                ctx.font = '24px "Segoe UI Emoji", Arial';
+                ctx.fillStyle = u.isPlayer ? '#aaddff' : '#ffaaaa';
+                if (i === combatState.activeUnitIndex) {
+                    ctx.fillStyle = '#ffff00';
+                    ctx.fillRect(xOffset-2, 45, 30, 30);
+                }
+                ctx.fillText(UNIT_TYPES[u.type].icon, xOffset + 12, 65);
+                xOffset += 35;
+            });
+        }
+
+        // --- MAIN LOOP ---
+        function loop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            
+            if (gameState === STATE_MAP) {
+                drawMap();
+            } else if (gameState === STATE_COMBAT) {
+                drawCombat();
+            }
+            
+            requestAnimationFrame(loop);
+        }
+
+        // --- GAME START LOGIC ---
+        function startGame(difficultyLevel) {
+            currentDifficulty = difficultyLevel;
+            goldMineCaptured = false;
+            document.getElementById('difficulty-ui').style.display = 'none';
+            gameState = STATE_MAP;
+            generateMap();
+            logMsg("Welcome to King's Bounty Micro!");
+            logMsg(`Difficulty set to ${currentDifficulty.toUpperCase()}.`);
+            logMsg("Use WASD/Arrows or Swipe to move.");
+            updateTopBar();
+            updateOverworldUI();
+        }
+
+        // --- INPUT HANDLING ---
+        
+        // Keyboard Support
+        window.addEventListener('keydown', (e) => {
+            if (e.key === ' ' && gameState === STATE_COMBAT) {
+                document.getElementById('btn-pass').click();
+                return;
+            }
+
+            if (gameState !== STATE_MAP) return;
+            if(keys[e.key]) return;
+            keys[e.key] = true;
+
+            if (e.key === 'ArrowUp' || e.key === 'w') moveHero(0, -1);
+            if (e.key === 'ArrowDown' || e.key === 's') moveHero(0, 1);
+            if (e.key === 'ArrowLeft' || e.key === 'a') moveHero(-1, 0);
+            if (e.key === 'ArrowRight' || e.key === 'd') moveHero(1, 0);
+        });
+
+        window.addEventListener('keyup', (e) => {
+            keys[e.key] = false;
+        });
+
+        // Mouse & Touch Support
+        canvas.addEventListener('mousemove', (e) => {
+            if (gameState === STATE_COMBAT) {
+                const pos = getCanvasPos(e);
+                mouseX = pos.x;
+                mouseY = pos.y;
+            }
+        });
+
+        canvas.addEventListener('mousedown', (e) => {
+            if (gameState === STATE_COMBAT) {
+                const pos = getCanvasPos(e);
+                mouseX = pos.x;
+                mouseY = pos.y;
+                handleCombatClick();
+            }
+        });
+
+        canvas.addEventListener('touchstart', (e) => {
+            // Prevent default zooming and scrolling when interacting with the canvas
+            if (gameState === STATE_MAP || gameState === STATE_COMBAT) e.preventDefault();
+            
+            if (gameState === STATE_MAP) {
+                swipeStartX = e.touches[0].clientX;
+                swipeStartY = e.touches[0].clientY;
+            } else if (gameState === STATE_COMBAT) {
+                const pos = getCanvasPos(e);
+                mouseX = pos.x;
+                mouseY = pos.y;
+                handleCombatClick();
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchmove', (e) => {
+            if (gameState === STATE_COMBAT) {
+                e.preventDefault();
+                const pos = getCanvasPos(e);
+                mouseX = pos.x;
+                mouseY = pos.y;
+            }
+        }, { passive: false });
+
+        canvas.addEventListener('touchend', (e) => {
+            if (gameState === STATE_MAP) {
+                e.preventDefault();
+                let swipeEndX = e.changedTouches[0].clientX;
+                let swipeEndY = e.changedTouches[0].clientY;
+                let dx = swipeEndX - swipeStartX;
+                let dy = swipeEndY - swipeStartY;
+                
+                // Minimum threshold to prevent accidental taps triggering movement
+                if (Math.abs(dx) > 30 || Math.abs(dy) > 30) {
+                    if (Math.abs(dx) > Math.abs(dy)) {
+                        moveHero(dx > 0 ? 1 : -1, 0); // Horizontal swipe
+                    } else {
+                        moveHero(0, dy > 0 ? 1 : -1); // Vertical swipe
+                    }
+                }
+            }
+        }, { passive: false });
+
+
+        // --- INITIALIZATION ---
+        document.querySelectorAll('.diff-btn').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                const diff = e.target.getAttribute('data-diff');
+                startGame(diff);
+            });
+        });
+
+        document.getElementById('btn-close-recruit').addEventListener('click', closeRecruit);
+        document.getElementById('btn-play-again').addEventListener('click', () => location.reload());
+        
+        document.getElementById('btn-pass').addEventListener('click', () => {
+            if (gameState !== STATE_COMBAT) return;
+            let active = combatState.turnOrder[combatState.activeUnitIndex];
+            if (active && active.isPlayer) {
+                logMsg(`${UNIT_TYPES[active.type].name} passed their turn.`);
+                nextCombatTurn();
+            }
+        });
+
+        document.getElementById('btn-surrender').addEventListener('click', () => {
+            if (gameState !== STATE_COMBAT) return;
+            logMsg("You have surrendered the battle!");
+            endGame(false, "You surrendered the battle and lost your army.");
+        });
+
+        document.getElementById('btn-overworld-surrender').addEventListener('click', () => {
+            if (gameState !== STATE_MAP) return;
+            logMsg("You have abandoned your quest.");
+            endGame(false, "You abandoned your quest.");
+        });
+
+        updateTopBar();
+        requestAnimationFrame(loop);
+
+    </script>
+</body>
+</html>
